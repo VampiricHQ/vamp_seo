@@ -1,0 +1,113 @@
+namespace vamp_seo
+
+@derive(Copy, Eq)
+pub enum SeoError { Origin, Path, Text, Empty, Duplicate, Date, Limit }
+
+/// A deployment's public HTTPS origin, taken from app configuration.
+pub struct Site { pub origin: str }
+
+@derive(Copy, Eq)
+pub enum Kind { Website, Article }
+
+/// Paths are local and URL-encoded. Text is plain, never pre-escaped.
+pub struct Page {
+    pub path: str
+    pub title: str
+    pub description: str
+    pub image: str
+    pub image_alt: str
+    pub kind: Kind = .Website
+    pub noindex: bool = false
+}
+
+priv fn check_origin(site: Site) fails { SeoError } {
+    if site.origin.len() > 261 { fail .Origin }
+    let host = site.origin.strip_prefix("https://") ?? fail .Origin
+    let parts = host.split(".")
+    if parts.len() < 2 { fail .Origin }
+    for label in parts {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { fail .Origin }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if c != '-' && !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) { fail .Origin }
+        }
+    }
+    if !std.text.is_ascii_lower(parts[parts.len()-1].byte(0)) { fail .Origin }
+}
+
+// The HTML, XML and robots.txt renderers share a single URL policy.
+priv fn check_path(site: Site, path: str) fails { SeoError } {
+    if path.len() + site.origin.len() >= 2048 { fail .Limit }
+    let _ = html.Url.parse_local(path) ?? fail .Path
+    let i = 0u64
+    while i < path.len() {
+        let c = path.byte(i)
+        if c == '%' {
+            if i + 2 >= path.len() || !std.text.is_ascii_hexdigit(path.byte(i+1)) ||
+                !std.text.is_ascii_hexdigit(path.byte(i+2)) { fail .Path }
+            i += 3
+            continue
+        }
+        if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) {
+            match c {
+                '-' | '_' | '.' | '~' | '/' | '?' | ':' | '@' | '!' | '$' | '&' | '\'' |
+                '(' | ')' | '*' | '+' | ',' | ';' | '=' => {},
+                _ => fail .Path,
+            }
+        }
+        i += 1
+    }
+    // Browsers normalize dot segments, including the percent-encoded spelling.
+    let location = if (try path.split_once("?")) is .Ok(pair) { pair.before } else { path.clone() }
+    for part in location.replace("%2e", ".").replace("%2E", ".").split("/") {
+        if part == "." || part == ".." { fail .Path }
+    }
+}
+
+/// Join a trusted origin and a local path without consulting the request host.
+pub fn canonical(site: Site, path: str) -> str fails { SeoError } {
+    check_origin(site)?
+    check_path(site, path)?
+    "${site.origin}$path"
+}
+
+priv fn check_text(value: str) fails { SeoError } {
+    if value.len() > 4096 { fail .Limit }
+    if value.trim().is_empty() { fail .Text }
+    for i in 0..value.len() {
+        if value.byte(i) < 32 || value.byte(i) == 127 { fail .Text }
+    }
+}
+
+/// Render one typed fragment for the document head.
+pub fn head(site: Site, page: Page) -> html.Html fails { SeoError } {
+    let address = canonical(site, page.path)?
+    let href = html.Url.parse(address) ?? fail .Path
+    let image = canonical(site, page.image)?
+    check_text(page.title)?
+    check_text(page.description)?
+    check_text(page.image_alt)?
+    let kind = match page.kind { .Article => "article", .Website => "website" }
+    let visibility = if page.noindex {
+        html"""
+            <meta name="robots" content="noindex">
+            """
+    } else { html.Html.empty() }
+    html"""
+        <title>${page.title}</title>
+        <meta name="description" content="${page.description}">
+        <link rel="canonical" href="$href">
+        <meta property="og:url" content="$address">
+        <meta property="og:type" content="$kind">
+        <meta property="og:title" content="${page.title}">
+        <meta property="og:description" content="${page.description}">
+        <meta property="og:image" content="$image">
+        <meta property="og:image:alt" content="${page.image_alt}">
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:title" content="${page.title}">
+        <meta name="twitter:description" content="${page.description}">
+        <meta name="twitter:image" content="$image">
+        <meta name="twitter:image:alt" content="${page.image_alt}">
+        $visibility
+        """
+}

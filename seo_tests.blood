@@ -1,0 +1,103 @@
+namespace vamp_seo
+
+test "one canonical URL drives search and social metadata" {
+    let page = Page {
+        path: "/stories/?day=1&edition=a", title: "Blue & Gold",
+        description: "An evening walk", image: "/cover.png", image_alt: "A blue sky",
+    }
+    let tags = head(.{ origin: "https://journal.example" }, page)?
+    assert tags.as_str().count("https://journal.example/stories/?day=1&amp;edition=a") == 2
+    assert tags.as_str().contains("<title>Blue &amp; Gold</title>")
+    assert tags.as_str().contains("og:type\" content=\"website\"")
+    assert tags.as_str().contains("https://journal.example/cover.png")
+    assert !tags.as_str().contains("noindex")
+}
+
+priv fn journal() -> Site { Site { origin: "https://journal.example" } }
+
+priv fn story() -> Page {
+    Page {
+        path: "/story", title: "Étoiles </title><script>",
+        description: "Quotes \" and &", image: "/images/stars.png",
+        image_alt: "Sky \"onload=\"x", kind: .Article, noindex: true,
+    }
+}
+
+test "social previews escape text, attribute values and article metadata" {
+    let tags = head(journal(), story())?
+    let text = tags.as_str()
+    assert text.contains("Étoiles &lt;/title&gt;&lt;script&gt;")
+    assert !text.contains("<script>") && !text.contains("\"onload=\"")
+    assert text.contains("og:type\" content=\"article\"")
+    assert text.contains("twitter:card") && text.contains("twitter:image:alt")
+    assert text.contains("og:image:alt") && text.count("noindex") == 1
+    assert text.count("rel=\"canonical\"") == 1
+}
+
+test "control bytes, missing labels and non-local card images are refused" {
+    let page = story()
+    page.title = " \t"
+    assert (try head(journal(), page)) is .Err(.Text)
+    page.title = "Stars"
+    page.description = "Line\nbreak"
+    assert (try head(journal(), page)) is .Err(.Text)
+    page.description = "Night sky"
+    page.image = "https://offsite.example/pixel"
+    assert (try head(journal(), page)) is .Err(.Path)
+}
+
+test "the origin is a public DNS name without credentials, port, path or query" {
+    for origin in ["http://example.org", "//example.org", "https://", "https://example.org/",
+                   "https://a@b.example", "https://a.example?b", "https://a.example#c",
+                   "https://a.example:443", "https://foo-.example", "https://.bad",
+                   "https://a..example", "https://127.0.0.1", "https://a.example\nDisallow: /"] {
+        assert (try canonical(.{ origin: origin.clone() }, "/")) is .Err(.Origin)
+    }
+    assert canonical(journal(), "/posts/caf%C3%A9")? == "https://journal.example/posts/caf%C3%A9"
+}
+
+test "reject malformed URLs, fragments and ambiguous path traversal" {
+    for path in ["", "relative", "//evil.example", "/bad\\dir", "/a b", "/a#x", "/x\r\n",
+                 "/a/../b", "/./", "/%2E.", "/%zz", "/%2", "/<tag>", "/\"x", "/café"] {
+        assert (try canonical(journal(), path)) is .Err(.Path)
+    }
+    let path = "/"
+    while path.len() + journal().origin.len() < 2047 { path.push("a") }
+    assert canonical(journal(), path)?.len() == 2047
+    path.push("a")
+    assert (try canonical(journal(), path)) is .Err(.Limit)
+}
+
+test "sitemaps encode each public location once and omit unknown modification dates" {
+    let entries: Vec<Entry> = [
+        .{ path: "/" },
+        .{ path: "/index?a=1&b=O'Neil", modified: .Some(std.time.parse_date("2024-02-29")?) },
+    ]
+    let xml = sitemap(journal(), entries)?
+    assert xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert xml.contains("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+    assert xml.contains("<url><loc>https://journal.example/</loc></url>")
+    assert xml.contains("/index?a=1&amp;b=O&apos;Neil</loc><lastmod>2024-02-29</lastmod>")
+    assert xml.count("<url>") == 2 && xml.ends_with("</urlset>\n")
+}
+
+test "sitemaps refuse duplicates, empty inputs, invalid years and nonlocal entries" {
+    assert (try sitemap(journal(), [])) is .Err(.Empty)
+    assert (try sitemap(journal(), [.{ path: "/" }, .{ path: "/" }])) is .Err(.Duplicate)
+    assert (try sitemap(journal(), [.{ path: "//example.org/" }])) is .Err(.Path)
+    let bad = Entry { path: "/", modified: .Some(std.time.parse_date("0000-01-01")?) }
+    assert (try sitemap(journal(), [bad])) is .Err(.Date)
+}
+
+test "robots defaults to open discovery and can express a narrower allow rule" {
+    let open = robots(journal())?
+    assert open == "User-agent: *\nAllow: /\nSitemap: https://journal.example/sitemap.xml\n"
+    let limited = robots(journal(), disallow: ["/archive/"], allow: ["/archive/live/"], sitemap_path: "/map.xml")?
+    assert limited == "User-agent: *\nDisallow: /archive/\nAllow: /archive/live/\nSitemap: https://journal.example/map.xml\n"
+}
+
+test "robots rules cannot inject new directives or an offsite sitemap" {
+    assert (try robots(journal(), disallow: ["/x\nAllow: /"])) is .Err(.Path)
+    assert (try robots(journal(), allow: ["/a#comment"])) is .Err(.Path)
+    assert (try robots(journal(), sitemap_path: "//elsewhere.example/map")) is .Err(.Path)
+}

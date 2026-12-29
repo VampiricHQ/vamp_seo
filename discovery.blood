@@ -1,0 +1,66 @@
+namespace vamp_seo
+
+/// Supply the last meaningful edit date, or leave it out.
+pub struct Entry {
+    pub path: str
+    pub modified: Option<std.time.Date> = .None
+}
+
+// The shared URL validator excludes quotes and angle brackets. XML also
+// requires ampersands and apostrophes in a location to be entity-escaped.
+priv fn xml_location(url: str) -> str {
+    url.replace("&", "&amp;").replace("'", "&apos;")
+}
+
+/// Render a single root sitemap for already-public, indexable entries.
+pub fn sitemap(site: Site, entries: [Entry]) -> str fails { SeoError } {
+    check_origin(site)?
+    if entries.is_empty() { fail .Empty }
+    if entries.len() > 50000 { fail .Limit }
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    out.push("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    let seen: Set<str> = Set.new()
+    for entry in entries {
+        check_path(site, entry.path)?
+        if !seen.insert(entry.path.clone()) { fail .Duplicate }
+        let loc = xml_location("${site.origin}${entry.path}")
+        out.push("  <url><loc>$loc</loc>")
+        if entry.modified is .Some(date) {
+            let stamp = std.time.format_date(date)
+            if stamp.starts_with("0000-") { fail .Date }
+            out.push("<lastmod>$stamp</lastmod>")
+        }
+        out.push("</url>\n")
+        if out.len() > 52428800 { fail .Limit }
+    }
+    out.push("</urlset>\n")
+    if out.len() > 52428800 { fail .Limit }
+    out
+}
+
+pub struct Robots {
+    pub disallow: Vec<str> = []
+    pub allow: Vec<str> = []
+    pub sitemap_path: str = "/sitemap.xml"
+}
+
+/// Publish one group for all crawlers at /robots.txt. Rules are local
+/// paths, never raw lines. A sitemap directive always uses the same origin.
+pub fn robots(site: Site, rules: Robots = .{}) -> str fails { SeoError } {
+    let address = canonical(site, rules.sitemap_path)?
+    let out = "User-agent: *\n"
+    if rules.disallow.is_empty() && rules.allow.is_empty() { out.push("Allow: /\n") }
+    for path in rules.disallow {
+        check_path(site, path)?
+        out.push("Disallow: $path\n")
+        if out.len() > 512000 { fail .Limit }
+    }
+    for path in rules.allow {
+        check_path(site, path)?
+        out.push("Allow: $path\n")
+        if out.len() > 512000 { fail .Limit }
+    }
+    out.push("Sitemap: $address\n")
+    if out.len() > 512000 { fail .Limit }
+    out
+}
