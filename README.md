@@ -15,7 +15,7 @@ vamp test
 
 Replace the example HTTPS origin in `app/views/vamp_seo.blood`. The starter defines `extension_seo_head`, `extension_sitemap` and `extension_robots`. Your application chooses the public records, routes and publication schedule.
 
-For a standalone Blood project or an older CLI, run `blood pkg add github:maplepreneur/vamp_seo@v0.0.1`. Declare the Blood `html` dependency too if your own code uses HTML templates. Commit the manifest and lockfile with your changes.
+For a standalone Blood project or an older CLI, run `blood pkg add github:VampiricHQ/vamp_seo@v0.0.1`. Declare the Blood `html` dependency too if your own code uses HTML templates. Commit the manifest and lockfile with your changes.
 
 ## Try a published article
 
