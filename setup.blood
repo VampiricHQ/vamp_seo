@@ -1,0 +1,5 @@
+namespace vamp_seo.setup
+
+pub const SUMMARY: str = ""
+
+// The site owner chooses the public origin and routes.

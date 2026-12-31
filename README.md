@@ -4,6 +4,8 @@ Render [canonical links](https://developers.google.com/search/docs/crawling-inde
 
 ## Install
 
+The CLI skips the [local setup](https://github.com/VampiricHQ/web/blob/main/CONTRIBUTING.md#extension-setup) prompt because [setup.blood](setup.blood) declares no tasks. Set the public HTTPS origin in the app and decide where to publish your sitemap and robots file.
+
 From a generated app with the SEO starter in `vamp docs extensions`, run
 
 ```sh
